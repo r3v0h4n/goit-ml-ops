@@ -1,188 +1,290 @@
-#### Terraform
-Infrastructure as Code інструмент для декларативного опису та управління інфраструктурою.
+# MLOps Lesson 8-9: ML Experiment Tracking з MLflow та моніторинг через Grafana
 
-## Передумови
+## 🎯 Мета завдання
+- Провести трекінг ML-експериментів через MLflow
+- Логувати параметри, метрики, артефакти
+- Автоматично вибрати кращу модель
+- Вивести ключові метрики експерименту в Grafana через PushGateway
+- Розгорнути всі сервіси декларативно через ArgoCD
 
-Перед початком роботи переконайтесь, що у вас встановлені наступні інструменти:
+## 🚀 1. Розгортання інфраструктури
 
-### Обов'язкові інструменти
-
-| Інструмент | Версія | Призначення | Посилання |
-|------------|--------|-------------|-----------|
-| **Docker Desktop** | 20.10+ | Контейнеризація та Kubernetes | [Download](https://www.docker.com/products/docker-desktop/) |
-| **Minikube** | 1.30+ | Локальний Kubernetes кластер | [Install Guide](https://minikube.sigs.k8s.io/docs/start/) |
-| **kubectl** | 1.27+ | CLI для управління Kubernetes | [Install Guide](https://kubernetes.io/docs/tasks/tools/) |
-| **Terraform** | 1.0+ | Infrastructure as Code | [Install Guide](https://developer.hashicorp.com/terraform/downloads) |
-| **Git** | 2.30+ | Контроль версій | [Download](https://git-scm.com/downloads) |
-
-## Швидкий старт
-
-Цей розділ допоможе вам розгорнути повну інфраструктуру на локальній машині за 10-15 хвилин.
-
-### Крок 1: Клонування репозиторію
-
+### Крок 1.1: Запуск Minikube
 ```bash
-# Клонуємо проєкт
-git clone https://github.com/r3v0h4n/goit-ml-ops.git
-cd goit-ml-ops
+# Запуск Minikube з достатніми ресурсами
+minikube start --memory=4096 --cpus=2
 
-# Переключаємось на гілку lesson-7
-git checkout lesson-7
-```
-
-### Крок 2: Запуск локального Kubernetes кластера
-
-```bash
-# Запускаємо Minikube з необхідними ресурсами
-minikube start --cpus=2 --memory=4096 --driver=docker
-
-# Перевіряємо статус кластера
+# Перевірка статусу
 minikube status
 ```
 
-**Пояснення:**
-- `--cpus=2` - виділяємо 2 CPU cores для кластера
-- `--memory=4096` - виділяємо 4 GB RAM
-- `--driver=docker` - використовуємо Docker як драйвер віртуалізації
+### Крок 1.2: Встановлення ArgoCD
+```bash
+# Створення namespace для ArgoCD
+kubectl create namespace argocd
 
-**Очікуваний результат:**
+# Встановлення ArgoCD
+kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+
+# Очікування готовності ArgoCD
+kubectl wait --for=condition=available --timeout=300s deployment/argocd-server -n argocd
+
+# Перевірка статусу
+kubectl get pods -n argocd
 ```
-minikube
-type: Control Plane
-host: Running
-kubelet: Running
-apiserver: Running
-kubeconfig: Configured
+
+### Крок 1.3: Доступ до ArgoCD UI (опціонально)
+```bash
+# Отримання пароля для admin
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
+
+# Port-forward для доступу до UI
+kubectl port-forward svc/argocd-server -n argocd 8080:443
+# Доступ: https://localhost:8080 (admin / <password>)
 ```
 
-### Крок 3: Розгортання ArgoCD
+## 🎯 2. Розгортання MLOps сервісів через ArgoCD
 
-ArgoCD - це GitOps контролер, який буде автоматично розгортати наші додатки.
+### Крок 2.1: Створення namespaces
+```bash
+# Namespace для MLflow інфраструктури
+kubectl create namespace mlflow
+
+# Namespace для моніторингу
+kubectl create namespace monitoring
+```
+
+### Крок 2.2: Застосування ArgoCD Applications
+```bash
+# Застосування всіх applications
+kubectl apply -f argocd/applications/
+
+# Перевірка створених applications
+kubectl get applications -n argocd
+```
+
+**Очікуваний вивід:**
+```
+NAME              SYNC STATUS   HEALTH STATUS
+minio             Synced        Healthy
+mlflow-postgres   Synced        Healthy
+mlflow            Synced        Healthy
+pushgateway       Synced        Healthy
+prometheus        Synced        Healthy
+grafana           Synced        Healthy
+```
+
+### Крок 2.3: Перевірка розгорнутих ресурсів
 
 ```bash
-cd argocd
+# Перевірка pods у namespace mlflow
+kubectl get pods -n mlflow
 
-# Ініціалізуємо Terraform
-terraform init
+# Перевірка pods у namespace monitoring
+kubectl get pods -n monitoring
 
-# Переглядаємо план розгортання
-terraform plan
-
-# Застосовуємо конфігурацію
-terraform apply
+# Перевірка сервісів
+kubectl get svc -n mlflow
+kubectl get svc -n monitoring
 ```
 
-**Що відбувається під капотом:**
-1. Terraform створює namespace `infra-tools` у Kubernetes
-2. Встановлюється ArgoCD через Helm chart
-3. Конфігуруються ресурси для оптимальної роботи на локальній машині
-4. Налаштовуються RBAC правила та сервіси
+**Розгорнуті компоненти:**
+- ✅ **MinIO** - S3-сумісне сховище для артефактів MLflow
+- ✅ **PostgreSQL** - База даних для MLflow backend
+- ✅ **MLflow Tracking Server** - Центральний сервер для трекінгу експериментів
+- ✅ **PushGateway** - Prometheus PushGateway для збору метрик
+- ✅ **Prometheus** - Система моніторингу та збору метрик
+- ✅ **Grafana** - Платформа візуалізації метрик
 
-**Час розгортання:** ~2-3 хвилини
+## 🌐 3. Налаштування доступу до сервісів
 
-Terraform запитає підтвердження. Введіть `yes` та натисніть Enter.
+### Крок 3.1: Port-forward для всіх сервісів
 
-**Очікуваний результат:**
+Для доступу до сервісів з локальної машини налаштуємо port-forward:
+
+```bash
+# PushGateway
+kubectl port-forward svc/pushgateway-prometheus-pushgateway -n mlflow 9091:9091 &
+
+# Prometheus
+kubectl port-forward svc/prometheus-server -n monitoring 9090:80 &
+
+# Grafana
+kubectl port-forward svc/grafana -n monitoring 3001:80 &
+
+# MinIO (опціонально, для перевірки)
+kubectl port-forward svc/minio -n mlflow 9000:9000 9001:9001 &
 ```
-Apply complete! Resources: 3 added, 0 changed, 0 destroyed.
 
-Outputs:
+### Крок 3.2: Запуск локального MLflow UI
 
-argocd_access_info = <<EOT
+Для зручної роботи з експериментами запустимо MLflow UI локально:
 
-ArgoCD успішно розгорнуто!
+```bash
+# Створення Python віртуального середовища
+python3 -m venv mlops-env
+source mlops-env/bin/activate
+
+# Встановлення залежностей
+pip install mlflow scikit-learn
+
+# Запуск MLflow UI
+mlflow ui --backend-store-uri file:./mlruns --port 5000 &
+```
+
+> **Примітка:** MLflow UI працює локально з файловим backend для спрощення демонстрації. У production середовищі він підключається до PostgreSQL в кластері.
+
+### 🔗 Доступні URL сервісів:
+
+| Сервіс | URL | Логін/Пароль | Deployment |
+|--------|-----|--------------|------------|
+| **MLflow UI** | http://localhost:5000 | - | Локально (для UI) |
+| **Grafana** | http://localhost:3001 | admin/admin123 | Kubernetes + port-forward |
+| **Prometheus** | http://localhost:9090 | - | Kubernetes + port-forward |
+| **PushGateway** | http://localhost:9091 | - | Kubernetes + port-forward |
+
+## 🧪 4. Запуск ML експериментів
+
+### Крок 4.1: Опис скрипту train_and_push.py
+
+Скрипт `experiments/train_and_push.py` виконує наступні операції:
+
+1. **Завантаження датасету Iris** з sklearn
+2. **Grid Search** по параметрах:
+   - `learning_rate`: [0.01, 0.05, 0.1]
+   - `epochs`: [50, 100, 200]
+   - **Всього: 9 експериментів**
+3. **Для кожного експерименту:**
+   - Тренування SGD Classifier
+   - Логування параметрів (learning_rate, epochs) в MLflow
+   - Логування метрик (accuracy, loss) в MLflow
+   - Збереження моделі як MLflow артефакт
+   - **Відправка метрик в PushGateway** (в Kubernetes через port-forward)
+4. **Автоматичний вибір:**
+   - Знаходження моделі з найкращою accuracy
+   - Копіювання найкращої моделі в `best_model/`
+
+### Крок 4.2: Запуск експериментів
+
+```bash
+# Активація віртуального середовища
+source mlops-env/bin/activate
+
+# Запуск експериментів (метрики відправляються в PushGateway в кластері)
+python experiments/train_and_push.py
+```
+
+### Крок 4.3: Очікуваний результат
+
+```
+Запуск ML експериментів з логуванням в MLflow та PushGateway...
+Експеримент: Iris_Classifier_1
+PushGateway: http://localhost:9091
+
+Запуск 3 x 3 = 9 експериментів...
+
+Експеримент 1/9: lr=0.01, epochs=50
+   Accuracy: 1.0000
+   Loss: 0.3247
+   Метрики відправлені в PushGateway
+   Нова найкраща модель! Accuracy: 1.0000
+
+Експеримент 2/9: lr=0.01, epochs=100
+   Accuracy: 0.9000
+   Loss: 0.3396
+   Метрики відправлені в PushGateway
+
 ...
-EOT
+
+Експерименти завершені!
+Найкраща модель:
+   Run ID: fb001148882048b5b7c391af373ddb59
+   Accuracy: 1.0000
+
+Копіювання найкращої моделі в best_model/...
+Найкраща модель збережена в best_model/
 ```
 
-### Крок 4: Доступ до ArgoCD UI
+## 📊 5. Налаштування та перегляд метрик у Grafana
 
-Після успішного розгортання отримаємо пароль адміністратора:
+### Крок 5.1: Вхід в Grafana
 
-```bash
-# Отримуємо пароль (збережіть його!)
-kubectl get secret argocd-initial-admin-secret \
-  -n infra-tools \
-  -o jsonpath="{.data.password}" | base64 --decode && echo
+1. Відкрийте **http://localhost:3001** (Grafana в Kubernetes через port-forward)
+2. Введіть логін: **admin**
+3. Введіть пароль: **admin123**
+
+### Крок 5.2: Додавання Prometheus як Data Source
+
+1. В лівому меню натисніть **"Connections"** → **"Data sources"**
+2. Натисніть кнопку **"Add data source"**
+3. Виберіть **"Prometheus"**
+4. В полі **"Prometheus server URL"** введіть: `http://localhost:9090`
+   > **Примітка:** Використовуємо localhost, оскільки працюємо через port-forward
+5. Прокрутіть вниз і натисніть **"Save & Test"**
+6. Повинно з'явитися зелене повідомлення **"Data source is working"**
+
+### Крок 5.3: Перегляд метрик через Explore
+
+1. В лівому меню натисніть **"Explore"** (іконка компаса)
+2. Переконайтеся що вибрано **"Prometheus"** як data source
+3. В полі **"Metric"** почніть вводити назви метрик
+
+**📊 Доступні MLflow метрики:**
+
+```promql
+# Точність всіх моделей
+mlflow_accuracy
+
+# Втрати всіх моделей
+mlflow_loss
+
+# Найкраща точність
+max(mlflow_accuracy)
+
+# Середня точність по learning_rate
+avg(mlflow_accuracy) by (learning_rate)
+
+# Точність для конкретного learning_rate
+mlflow_accuracy{learning_rate="0.01"}
+
+# Втрати для конкретної кількості epochs
+mlflow_loss{epochs="50"}
+
+# Порівняння моделей з різними параметрами
+mlflow_accuracy{learning_rate="0.01"} or mlflow_accuracy{learning_rate="0.05"} or mlflow_accuracy{learning_rate="0.1"}
 ```
 
-**Важливо:** Збережіть цей пароль у безпечному місці. Він буде потрібен для входу в ArgoCD UI.
+### Крок 5.4: Структура метрик
 
-Налаштовуємо доступ до веб-інтерфейсу:
+Кожна метрика містить наступні лейбли:
+- **run_id** - унікальний ідентифікатор експерименту MLflow
+- **learning_rate** - значення learning rate ("0.01", "0.05", "0.1")
+- **epochs** - кількість епох ("50", "100", "200")
+- **job** - назва job в Prometheus ("mlflow_experiment")
 
-```bash
-# Запускаємо port forwarding (залиште цей термінал відкритим)
-kubectl port-forward svc/argocd-server -n infra-tools 8080:80
-```
+### Крок 5.5: Альтернативний доступ
 
-Відкрийте браузер та перейдіть на: **http://localhost:8080**
+- **Prometheus UI**: http://localhost:9090 (для перевірки таргетів та метрик)
+- **PushGateway**: http://localhost:9091/metrics (для перевірки відправлених метрик)
 
-**Credentials:**
-- **Username:** `admin`
-- **Password:** пароль, отриманий на попередньому кроці
+## 📸 6. Скріншоти результатів
 
-### Крок 5: Розгортання MLflow
+### MLflow UI - Експерименти та моделі
+![MLflow Dashboard](images/mlflow.png)
 
-Повернемось в кореневу директорію проєкту:
+**На скріншоті видно:**
+- Всі 9 експериментів з експерименту "Iris_Classifier_1"
+- Параметри кожного експерименту (learning_rate, epochs)
+- Метрики для кожного run (accuracy, loss)
+- Збережені моделі як артефакти
+- Найкращий результат: accuracy = 1.0000
 
-```bash
-# Повертаємось назад (якщо ви все ще в argocd/)
-cd ..
-```
+### Grafana - Візуалізація метрик MLflow
+![Grafana Dashboard](images/grafana.png)
 
-Тепер розгорнемо MLflow через GitOps (рекомендовано для production)
+**На скріншоті видно:**
+- Grafana підключена до Prometheus як data source
+- Метрики `mlflow_accuracy` та `mlflow_loss` успішно відображаються
+- Дані зібрані з PushGateway через Prometheus
+- Можливість фільтрації по параметрах (learning_rate, epochs)
 
-```bash
-# Розгортаємо ArgoCD Application, яка автоматично створить MLflow
-kubectl apply -f application.yaml
-
-# Перевіряємо статус синхронізації в ArgoCD UI
-# Або через CLI:
-kubectl get applications -n infra-tools
-
-**Очікуваний результат:**
-```
-namespace/mlflow created
-deployment.apps/mlflow-server created
-service/mlflow-service created
-pod/mlflow-server-xxxxx condition met
-```
-
-### Крок 6: Доступ до MLflow UI
-
-MLflow UI дозволяє переглядати експерименти, метрики, параметри та артефакти моделей.
-
-#### Для Minikube (рекомендований спосіб):
-
-```bash
-# Minikube автоматично створить тунель та відкриє браузер
-minikube service mlflow-service -n mlflow
-```
-
-**Що відбувається:** Minikube створює NodePort та відкриває браузер з правильним URL (наприклад, http://127.0.0.1:55432)
-
-#### Альтернативний спосіб (port-forward):
-
-```bash
-# Запускаємо port forwarding (в новому терміналі)
-kubectl port-forward -n mlflow svc/mlflow-service 5000:5000
-```
-
-Відкрийте браузер: **http://localhost:5000**
-
-### Крок 7: Перевірка роботи системи
-
-Переконайтесь, що всі компоненти працюють коректно:
-
-```bash
-# Статус усіх pods
-kubectl get pods --all-namespaces
-
-# Статус сервісів
-kubectl get services --all-namespaces
-
-# Детальна інформація про MLflow
-kubectl describe deployment mlflow-server -n mlflow
-```
-
-**Всі pods повинні мати статус `Running` або `Completed`.**
