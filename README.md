@@ -1,273 +1,348 @@
-Перед початком роботи переконайтеся, що у вас встановлено:
+# IoT Sensor Quality Monitoring - MLOps Final Project
 
-- [Terraform](https://www.terraform.io/downloads) >= 1.0
-- [AWS CLI](https://aws.amazon.com/cli/) >= 2.0
-- Python >= 3.11
-- `zip` утиліта
-- AWS акаунт з необхідними правами доступу
+Production-ready MLOps infrastructure for IoT sensor anomaly detection with **data drift detection**, **auto-retraining**, **GitOps deployment**, and comprehensive **monitoring**.
 
-### AWS Permissions
+## 🏗️ Architecture Overview
 
-Для розгортання інфраструктури потрібні наступні права:
+This project implements a complete MLOps pipeline with:
 
-- IAM: CreateRole, PutRolePolicy, AttachRolePolicy
-- Lambda: CreateFunction, UpdateFunctionCode
-- Step Functions: CreateStateMachine, UpdateStateMachine
-- CloudWatch Logs: CreateLogGroup, PutRetentionPolicy
-- S3: GetObject, PutObject (для Terraform state)
+- **FastAPI**: REST API inference service with drift detection
+- **Isolation Forest**: Unsupervised ML model for anomaly detection
+- **Drift Detection**: Statistical KS-test based drift detector
+- **Auto-Retraining**: Automatic model retraining on drift or high anomaly rate
+- **Kubernetes (EKS)**: Container orchestration on AWS
+- **ArgoCD**: GitOps continuous deployment
+- **Prometheus + Grafana**: Metrics collection and visualization
+- **GitHub Actions**: CI/CD pipeline with retrain workflow
+- **Terraform**: Infrastructure as Code for AWS EKS
 
-## Крок 1: Підготовка Lambda-функцій
+## 📋 System Components
 
-### Створення ZIP-архівів
+| Component | Description |
+|-----------|-------------|
+| **FastAPI Service** | Wraps trained `.pkl` model as inference API with `/detect` endpoint |
+| **Helm Charts** | Kubernetes deployment configuration with monitoring |
+| **ArgoCD** | GitOps deployment with auto-sync from Git repository |
+| **Prometheus + Grafana** | Pod metrics, latencies, request rates, drift alerts |
+| **Drift Detector** | Statistical drift detection (Kolmogorov-Smirnov test) |
+| **GitHub Actions** | CI/CD pipeline + automatic retrain workflow |
 
-Перейдіть до директорії з Lambda функціями та створіть архіви:
+## 📸 Screenshots
 
-```bash
-cd terraform/lambda
-zip validate.zip validate.py
-zip log_metrics.zip log_metrics.py
-```
+### Application & Monitoring
 
-Перевірте створені архіви:
+| Component | Screenshot |
+|-----------|-----------|
+| **Swagger UI - Anomaly Detection** | ![Swagger](images/new/swagger-anomaly-detection.png) |
+| **ArgoCD - Deployed Application** | ![ArgoCD](images/new/argocd-deployment.png) |
+| **Prometheus - Metrics** | ![Prometheus](images/new/prometheus-metrics.png) |
+| **Grafana - Dashboard** | ![Grafana](images/new/grafana-dashboard.png) |
+| **GitHub Actions - CI/CD** | ![GitHub Actions](images/new/github-actions-workflow.png) |
 
-```bash
-ls -lh *.zip
-```
+### AWS Infrastructure
 
-Очікуваний вивід:
+| AWS Service | Screenshot |
+|-------------|-----------|
+| **EKS Cluster** | ![EKS Cluster](images/new/aws-eks-cluster.png) |
+| **EC2 Worker Nodes** | ![EC2 Instances](images/new/aws-ec2-instances.png) |
+| **Load Balancers** | ![Load Balancers](images/new/aws-load-balancers.png) |
 
-```
--rw-r--r-- 1 user user 1.1K Nov 01 19:44 log_metrics.zip
--rw-r--r-- 1 user user  764 Nov 01 19:44 validate.zip
-```
+## 🚀 Quick Start
 
-## Крок 2: Конфігурація Terraform
-
-### Налаштування змінних (опціонально)
-
-Ви можете налаштувати змінні у файлі `terraform/variables.tf` або передати їх при виконанні команд:
-
-```bash
-# Використання змінних через CLI
-terraform plan -var="project_name=my-mlops" -var="environment=prod"
-
-# Або створіть файл terraform.tfvars
-cat > terraform/terraform.tfvars <<EOF
-project_name = "my-mlops-project"
-environment  = "dev"
-aws_region   = "us-east-1"
-EOF
-```
-
-### Ініціалізація Terraform
-
-Перейдіть до директорії terraform:
+### 1. Local Development
 
 ```bash
+# Install dependencies
+pip install -r requirements.txt
+
+# Train model
+python model/train_iot_sensors.py
+
+# Run API locally
+uvicorn app.main:app --reload --port 8000
+
+# Test API
+curl -X POST "http://localhost:8000/detect" \
+  -H "Content-Type: application/json" \
+  -d '{"temperature": 23, "humidity": 55, "pressure": 1013, "vibration": 0.8, "hour_of_day": 14}'
+```
+
+### 2. AWS EKS Deployment
+
+Complete deployment guide in [AWS_SETUP.md](AWS_SETUP.md).
+
+```bash
+# 1. Configure AWS CLI
+aws configure
+
+# 2. Deploy infrastructure with Terraform
 cd terraform
-```
-
-Ініціалізуйте Terraform (завантажить необхідні провайдери):
-
-```bash
 terraform init
+terraform apply -auto-approve
+
+# 3. Configure kubectl
+aws eks update-kubeconfig --region us-east-1 --name sensor-quality-cluster
+
+# 4. Install monitoring stack
+chmod +x terraform/install-stack.sh
+./terraform/install-stack.sh
+
+# 5. Deploy application via ArgoCD
+kubectl apply -f argocd/sensor-quality-inference.yaml
 ```
 
-### Перегляд змін
+## 🧪 Testing the System
 
-Подивіться, які ресурси будуть створені:
-
-```bash
-terraform plan
-```
-
-Terraform створить:
-- 2 IAM ролі (для Lambda та Step Functions)
-- 2 Lambda функції з CloudWatch Log Groups
-- 1 Step Function state machine
-- Необхідні IAM політики
-
-### Розгортання інфраструктури
-
-Застосуйте конфігурацію:
+### Test Anomaly Detection
 
 ```bash
-terraform apply
-```
+# Normal data (should return anomaly: false)
+curl -X POST "http://[APP_URL]:8000/detect" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "temperature": 22,
+    "humidity": 55,
+    "pressure": 1013,
+    "vibration": 0.5,
+    "hour_of_day": 14
+  }'
 
-Підтвердіть створення ресурсів, ввівши `yes`.
-
-### Збереження важливих outputs
-
-Після успішного apply, збережіть ARN State Machine:
-
-```bash
-terraform output state_machine_arn
-# Вивід: arn:aws:states:us-east-1:123456789012:stateMachine:mlops-training-auto-training-pipeline-dev
-```
-
-## Крок 3: Налаштування GitHub Actions
-
-### Додавання секретів в GitHub
-
-1. Перейдіть у ваш GitHub репозиторій
-2. Settings → Secrets and variables → Actions → New repository secret
-3. Додайте наступні секрети:
-
-| Назва | Значення | Опис |
-|------|----------|------|
-| `AWS_ACCESS_KEY_ID` | Ваш AWS Access Key | Ключ доступу до AWS |
-| `AWS_SECRET_ACCESS_KEY` | Ваш AWS Secret Key | Секретний ключ AWS |
-| `STATE_MACHINE_ARN` | ARN з terraform output | ARN Step Functions (після першого деплою) |
-
-### Структура GitHub Actions Workflow
-
-Workflow складається з п'яти jobs:
-
-1. **build-lambda** - створення ZIP-архівів Lambda функцій
-2. **terraform-plan** - планування змін інфраструктури
-3. **terraform-apply** - застосування змін (тільки для main гілки)
-4. **train-model** - автоматичний запуск Step Functions пайплайну
-5. **manual-trigger** - ручний запуск через workflow_dispatch
-
-## Крок 4: Перевірка роботи
-
-### Ручний запуск Step Function (через AWS CLI)
-
-```bash
-aws stepfunctions start-execution \
-  --state-machine-arn "arn:aws:states:us-east-1:ACCOUNT_ID:stateMachine:mlops-training-auto-training-pipeline-dev" \
-  --name "manual-test-$(date +%s)" \
-  --input '{
-    "source": "manual-test",
-    "commit": "abc123",
-    "branch": "main"
+# Anomalous data (should return anomaly: true)
+curl -X POST "http://[APP_URL]:8000/detect" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "temperature": 95,
+    "humidity": 5,
+    "pressure": 950,
+    "vibration": 8.5,
+    "hour_of_day": 14
   }'
 ```
 
-### Перегляд виконання через AWS Console
-
-1. Відкрийте [AWS Step Functions Console](https://console.aws.amazon.com/states/home)
-2. Знайдіть state machine: `mlops-training-auto-training-pipeline-dev`
-3. Перейдіть до вкладки "Executions"
-4. Виберіть останнє виконання для перегляду деталей
-
-### Перевірка логів Lambda
+### Check API Health
 
 ```bash
-# Логи валідації
-aws logs tail /aws/lambda/mlops-training-auto-data-validator-dev --follow
-
-# Логи метрик
-aws logs tail /aws/lambda/mlops-training-auto-metrics-logger-dev --follow
+curl http://[APP_URL]:8000/health
+curl http://[APP_URL]:8000/stats
 ```
 
-## Крок 5: Автоматичний запуск через GitLab
+## 📊 Monitoring & Logging
 
-### Trigger через Git Push
-
-При push до гілок `main` або `develop` автоматично запуститься workflow:
+### View Application Logs
 
 ```bash
-git add .
-git commit -m "Update training pipeline"
-git push origin main
+# Stream logs from all pods
+kubectl logs -n sensor-quality -l app.kubernetes.io/name=sensor-quality-inference -f
+
+# Check last 100 lines
+kubectl logs -n sensor-quality -l app.kubernetes.io/name=sensor-quality-inference --tail=100
 ```
 
-### Ручний запуск workflow
-
-1. Перейдіть у GitHub репозиторій → Actions
-2. Виберіть "MLOps Training Pipeline"
-3. Натисніть "Run workflow"
-4. Виберіть гілку та environment (dev/staging/prod)
-5. Натисніть "Run workflow"
-
-### Моніторинг виконання
-
-1. Відкрийте GitHub → Actions
-2. Виберіть останній workflow run
-3. Перегляньте логи кожного job'а
-4. Перевірте Job Summary для детальної інформації
-
-## Приклади JSON для Step Functions
-
-### Базовий приклад
-
-```json
-{
-  "source": "gitlab-ci",
-  "commit": "a1b2c3d"
-}
+**Expected log format:**
+```
+INFO: 📥 Incoming data: temp=23.0, humidity=55.0, pressure=1013.0, vibration=0.8, hour=14
+INFO: 📤 Prediction: 🟢 NORMAL, confidence: 0.1234, anomaly_rate: 5/100
+WARNING: ⚠️ DRIFT DETECTED! p-values: [0.001, 0.032, 0.048, 0.012, 0.089]
+INFO: ✅ Retrain workflow triggered: Data drift detected
 ```
 
-### Приклад з параметрами тренування
-
-```json
-{
-  "source": "manual-trigger",
-  "commit": "latest",
-  "training_config": {
-    "model_type": "xgboost",
-    "epochs": 100,
-    "batch_size": 32,
-    "learning_rate": 0.001
-  }
-}
-```
-
-## Очікувані результати виконання
-
-### Успішне виконання Step Function
-
-```json
-{
-  "validationResult": {
-    "statusCode": 200,
-    "validation_status": "PASSED",
-    "checks_performed": {
-      "schema_valid": true,
-      "data_format_correct": true,
-      "required_fields_present": true,
-      "training_params_valid": true
-    },
-    "timestamp": "2026-03-11T19:45:30.123Z",
-    "source": "gitlab-ci",
-    "commit": "a1b2c3d"
-  },
-  "metricsResult": {
-    "Payload": {
-      "statusCode": 200,
-      "execution_status": "SUCCESS",
-      "pipeline_metadata": {
-        "source": "gitlab-ci",
-        "commit": "a1b2c3d",
-        "validation_status": "PASSED",
-        "execution_timestamp": "2026-03-11T19:45:35.456Z"
-      },
-      "training_metrics": {
-        "model_accuracy": 0.9234,
-        "model_precision": 0.8912,
-        "model_recall": 0.8756,
-        "training_duration_seconds": 245,
-        "training_samples": 35000,
-        "validation_samples": 7500,
-        "model_size_mb": 98.45
-      }
-    }
-  }
-}
-```
-
-
-## Очищення ресурсів
-
-Щоб видалити всю створену інфраструктуру:
+### Access Grafana Dashboard
 
 ```bash
+# Get Grafana URL
+kubectl get svc kube-prometheus-stack-grafana -n monitoring
+
+# Default credentials: admin / admin
+```
+
+**Dashboard includes:**
+- API Requests per Minute
+- Request Latency (p95, p99)
+- Anomaly Detection Rate
+- Drift Events Count
+- Request Duration Heatmap
+
+### Query Prometheus Metrics
+
+```bash
+# Get Prometheus URL
+kubectl get svc kube-prometheus-stack-prometheus -n monitoring
+
+# Example queries:
+# - rate(api_requests_total[1m])
+# - histogram_quantile(0.95, rate(api_request_duration_seconds_bucket[5m]))
+# - anomaly_detections_total
+# - drift_events_total
+```
+
+## 🔍 Drift Detection
+
+The system monitors **data drift** using statistical tests:
+
+**How it works:**
+1. **Reference Distribution**: First 1000 predictions are stored as baseline
+2. **Current Window**: Latest 100 predictions are compared against baseline
+3. **KS Test**: Kolmogorov-Smirnov test for each feature (threshold: p-value < 0.05)
+4. **Drift Trigger**: If drift detected → automatic retrain workflow starts
+
+**Anomaly Rate Trigger:**
+- If >30% of predictions are anomalies over 100 samples → retrain
+
+### Verify Drift Detection
+
+```bash
+# Send 100+ anomalous requests to trigger drift
+for i in {1..110}; do
+  curl -X POST "http://[APP_URL]:8000/detect" \
+    -H "Content-Type: application/json" \
+    -d "{\"temperature\": $((RANDOM % 30 + 70)), \"humidity\": $((RANDOM % 20)), \"pressure\": $((RANDOM % 50 + 950)), \"vibration\": $((RANDOM % 5 + 5)), \"hour_of_day\": $((RANDOM % 24))}"
+  sleep 0.5
+done
+
+# Check logs for drift detection
+kubectl logs -n sensor-quality -l app.kubernetes.io/name=sensor-quality-inference | grep "DRIFT DETECTED"
+```
+
+## 🔄 Auto-Retraining Pipeline
+
+### How Retraining Works
+
+1. **Drift Detected** → FastAPI triggers GitHub Actions workflow
+2. **Retrain Job** runs:
+   - Fetches latest data
+   - Trains new Isolation Forest model
+   - Builds new Docker image
+   - Pushes to GitHub Container Registry
+3. **ArgoCD** detects new image → auto-syncs deployment
+4. **Zero downtime** deployment with rolling update
+
+### Manual Trigger Retrain
+
+```bash
+# Via GitHub CLI
+gh workflow run retrain.yml --ref final-project -f reason="Manual retrain test"
+
+# Via API
+curl -X POST \
+  -H "Authorization: token $GITHUB_TOKEN" \
+  -H "Accept: application/vnd.github.v3+json" \
+  https://api.github.com/repos/r3v0h4n/goit-ml-ops/actions/workflows/retrain.yml/dispatches \
+  -d '{"ref":"final-project","inputs":{"reason":"Manual retrain"}}'
+```
+
+### Verify Retrain Pipeline
+
+```bash
+# Check GitHub Actions runs
+gh run list --workflow=retrain.yml
+
+# Watch retrain progress
+gh run watch
+
+# Check ArgoCD sync status
+kubectl get application sensor-quality-inference -n argocd -o yaml
+```
+
+## 🔧 Updating the Model
+
+### Option 1: Via Drift Detection (Automatic)
+
+Just send anomalous data → system auto-retrains when threshold reached.
+
+### Option 2: Via Manual Retrain
+
+```bash
+# Trigger retrain workflow
+gh workflow run retrain.yml --ref final-project -f reason="Performance improvement"
+
+# Wait for completion (~5 minutes)
+gh run watch
+
+# Verify new image deployed
+kubectl get pods -n sensor-quality -w
+```
+
+### Option 3: Local Development
+
+```bash
+# Train new model locally
+python model/train_iot_sensors.py
+
+# Build and push image
+docker build -t ghcr.io/r3v0h4n/goit-ml-ops/sensor-quality-inference:latest .
+docker push ghcr.io/r3v0h4n/goit-ml-ops/sensor-quality-inference:latest
+
+# ArgoCD will auto-sync within 3 minutes
+```
+
+## 📁 Project Structure
+
+```
+.
+├── app/
+│   └── main.py                 # FastAPI service with drift detection
+├── model/
+│   └── train_iot_sensors.py    # Model training script
+├── helm/
+│   ├── Chart.yaml              # Helm chart metadata
+│   ├── values.yaml             # Configuration values
+│   └── templates/              # K8s manifests
+│       ├── deployment.yaml
+│       ├── service.yaml
+│       └── servicemonitor.yaml
+├── argocd/
+│   └── sensor-quality-inference.yaml  # ArgoCD application
+├── .github/workflows/
+│   ├── ci-cd.yml               # Main CI/CD pipeline
+│   └── retrain.yml             # Retrain workflow
+├── grafana/
+│   └── dashboards.json         # Grafana dashboard
+├── prometheus/
+│   └── additionalScrapeConfigs.yaml  # Prometheus config
+├── terraform/
+│   ├── main.tf                 # EKS cluster configuration
+│   ├── variables.tf
+│   └── outputs.tf
+├── Dockerfile                  # Container image definition
+├── requirements.txt            # Python dependencies
+└── README.md                   # This file
+```
+
+## 🎯 Verification Checklist
+
+- [x] **API Working**: `kubectl port-forward` shows working API
+- [x] **Predictions**: Responses contain prediction + confidence score
+- [x] **Logging**: Drift messages visible in `kubectl logs`
+- [x] **Grafana**: Dashboard shows traffic, latency, anomalies
+- [x] **GitHub Actions**: Retrain workflow executes successfully
+- [x] **ArgoCD**: Pulls updated Helm chart and syncs deployment
+- [x] **Drift Detection**: Statistical tests trigger on anomalous data
+- [x] **Auto-Retrain**: Pipeline starts on drift/high anomaly rate
+
+## 🛠️ Key Metrics
+
+Prometheus metrics exposed on `/metrics`:
+
+- `api_requests_total` - Total API requests by endpoint and status
+- `api_request_duration_seconds` - Request latency histogram
+- `anomaly_detections_total{result="anomaly|normal"}` - Anomaly counts
+- `drift_events_total` - Data drift detection events
+- `active_sensors` - Current number of active sensors
+
+## 🔒 Security Notes
+
+- GitHub Actions uses `GITHUB_TOKEN` for container registry access
+- ArgoCD requires GitHub PAT for private repositories
+- AWS credentials configured via `aws configure`
+- All secrets managed via Kubernetes Secrets / GitHub Secrets
+
+## 🧹 Cleanup
+
+```bash
+# Delete ArgoCD application
+kubectl delete application sensor-quality-inference -n argocd
+
+# Destroy AWS infrastructure
 cd terraform
-terraform destroy
+terraform destroy -auto-approve
 ```
-
-Підтвердіть видалення, ввівши `yes`.
-
-**Увага:** Це видалить всі ресурси, включаючи логи та дані!
