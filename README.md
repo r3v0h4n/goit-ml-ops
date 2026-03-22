@@ -1,290 +1,273 @@
-# MLOps Lesson 8-9: ML Experiment Tracking з MLflow та моніторинг через Grafana
+Перед початком роботи переконайтеся, що у вас встановлено:
 
-## 🎯 Мета завдання
-- Провести трекінг ML-експериментів через MLflow
-- Логувати параметри, метрики, артефакти
-- Автоматично вибрати кращу модель
-- Вивести ключові метрики експерименту в Grafana через PushGateway
-- Розгорнути всі сервіси декларативно через ArgoCD
+- [Terraform](https://www.terraform.io/downloads) >= 1.0
+- [AWS CLI](https://aws.amazon.com/cli/) >= 2.0
+- Python >= 3.11
+- `zip` утиліта
+- AWS акаунт з необхідними правами доступу
 
-## 🚀 1. Розгортання інфраструктури
+### AWS Permissions
 
-### Крок 1.1: Запуск Minikube
-```bash
-# Запуск Minikube з достатніми ресурсами
-minikube start --memory=4096 --cpus=2
+Для розгортання інфраструктури потрібні наступні права:
 
-# Перевірка статусу
-minikube status
-```
+- IAM: CreateRole, PutRolePolicy, AttachRolePolicy
+- Lambda: CreateFunction, UpdateFunctionCode
+- Step Functions: CreateStateMachine, UpdateStateMachine
+- CloudWatch Logs: CreateLogGroup, PutRetentionPolicy
+- S3: GetObject, PutObject (для Terraform state)
 
-### Крок 1.2: Встановлення ArgoCD
-```bash
-# Створення namespace для ArgoCD
-kubectl create namespace argocd
+## Крок 1: Підготовка Lambda-функцій
 
-# Встановлення ArgoCD
-kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+### Створення ZIP-архівів
 
-# Очікування готовності ArgoCD
-kubectl wait --for=condition=available --timeout=300s deployment/argocd-server -n argocd
-
-# Перевірка статусу
-kubectl get pods -n argocd
-```
-
-### Крок 1.3: Доступ до ArgoCD UI (опціонально)
-```bash
-# Отримання пароля для admin
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
-
-# Port-forward для доступу до UI
-kubectl port-forward svc/argocd-server -n argocd 8080:443
-# Доступ: https://localhost:8080 (admin / <password>)
-```
-
-## 🎯 2. Розгортання MLOps сервісів через ArgoCD
-
-### Крок 2.1: Створення namespaces
-```bash
-# Namespace для MLflow інфраструктури
-kubectl create namespace mlflow
-
-# Namespace для моніторингу
-kubectl create namespace monitoring
-```
-
-### Крок 2.2: Застосування ArgoCD Applications
-```bash
-# Застосування всіх applications
-kubectl apply -f argocd/applications/
-
-# Перевірка створених applications
-kubectl get applications -n argocd
-```
-
-**Очікуваний вивід:**
-```
-NAME              SYNC STATUS   HEALTH STATUS
-minio             Synced        Healthy
-mlflow-postgres   Synced        Healthy
-mlflow            Synced        Healthy
-pushgateway       Synced        Healthy
-prometheus        Synced        Healthy
-grafana           Synced        Healthy
-```
-
-### Крок 2.3: Перевірка розгорнутих ресурсів
+Перейдіть до директорії з Lambda функціями та створіть архіви:
 
 ```bash
-# Перевірка pods у namespace mlflow
-kubectl get pods -n mlflow
-
-# Перевірка pods у namespace monitoring
-kubectl get pods -n monitoring
-
-# Перевірка сервісів
-kubectl get svc -n mlflow
-kubectl get svc -n monitoring
+cd terraform/lambda
+zip validate.zip validate.py
+zip log_metrics.zip log_metrics.py
 ```
 
-**Розгорнуті компоненти:**
-- ✅ **MinIO** - S3-сумісне сховище для артефактів MLflow
-- ✅ **PostgreSQL** - База даних для MLflow backend
-- ✅ **MLflow Tracking Server** - Центральний сервер для трекінгу експериментів
-- ✅ **PushGateway** - Prometheus PushGateway для збору метрик
-- ✅ **Prometheus** - Система моніторингу та збору метрик
-- ✅ **Grafana** - Платформа візуалізації метрик
-
-## 🌐 3. Налаштування доступу до сервісів
-
-### Крок 3.1: Port-forward для всіх сервісів
-
-Для доступу до сервісів з локальної машини налаштуємо port-forward:
+Перевірте створені архіви:
 
 ```bash
-# PushGateway
-kubectl port-forward svc/pushgateway-prometheus-pushgateway -n mlflow 9091:9091 &
-
-# Prometheus
-kubectl port-forward svc/prometheus-server -n monitoring 9090:80 &
-
-# Grafana
-kubectl port-forward svc/grafana -n monitoring 3001:80 &
-
-# MinIO (опціонально, для перевірки)
-kubectl port-forward svc/minio -n mlflow 9000:9000 9001:9001 &
+ls -lh *.zip
 ```
 
-### Крок 3.2: Запуск локального MLflow UI
+Очікуваний вивід:
 
-Для зручної роботи з експериментами запустимо MLflow UI локально:
+```
+-rw-r--r-- 1 user user 1.1K Nov 01 19:44 log_metrics.zip
+-rw-r--r-- 1 user user  764 Nov 01 19:44 validate.zip
+```
+
+## Крок 2: Конфігурація Terraform
+
+### Налаштування змінних (опціонально)
+
+Ви можете налаштувати змінні у файлі `terraform/variables.tf` або передати їх при виконанні команд:
 
 ```bash
-# Створення Python віртуального середовища
-python3 -m venv mlops-env
-source mlops-env/bin/activate
+# Використання змінних через CLI
+terraform plan -var="project_name=my-mlops" -var="environment=prod"
 
-# Встановлення залежностей
-pip install mlflow scikit-learn
-
-# Запуск MLflow UI
-mlflow ui --backend-store-uri file:./mlruns --port 5000 &
+# Або створіть файл terraform.tfvars
+cat > terraform/terraform.tfvars <<EOF
+project_name = "my-mlops-project"
+environment  = "dev"
+aws_region   = "us-east-1"
+EOF
 ```
 
-> **Примітка:** MLflow UI працює локально з файловим backend для спрощення демонстрації. У production середовищі він підключається до PostgreSQL в кластері.
+### Ініціалізація Terraform
 
-### 🔗 Доступні URL сервісів:
-
-| Сервіс | URL | Логін/Пароль | Deployment |
-|--------|-----|--------------|------------|
-| **MLflow UI** | http://localhost:5000 | - | Локально (для UI) |
-| **Grafana** | http://localhost:3001 | admin/admin123 | Kubernetes + port-forward |
-| **Prometheus** | http://localhost:9090 | - | Kubernetes + port-forward |
-| **PushGateway** | http://localhost:9091 | - | Kubernetes + port-forward |
-
-## 🧪 4. Запуск ML експериментів
-
-### Крок 4.1: Опис скрипту train_and_push.py
-
-Скрипт `experiments/train_and_push.py` виконує наступні операції:
-
-1. **Завантаження датасету Iris** з sklearn
-2. **Grid Search** по параметрах:
-   - `learning_rate`: [0.01, 0.05, 0.1]
-   - `epochs`: [50, 100, 200]
-   - **Всього: 9 експериментів**
-3. **Для кожного експерименту:**
-   - Тренування SGD Classifier
-   - Логування параметрів (learning_rate, epochs) в MLflow
-   - Логування метрик (accuracy, loss) в MLflow
-   - Збереження моделі як MLflow артефакт
-   - **Відправка метрик в PushGateway** (в Kubernetes через port-forward)
-4. **Автоматичний вибір:**
-   - Знаходження моделі з найкращою accuracy
-   - Копіювання найкращої моделі в `best_model/`
-
-### Крок 4.2: Запуск експериментів
+Перейдіть до директорії terraform:
 
 ```bash
-# Активація віртуального середовища
-source mlops-env/bin/activate
-
-# Запуск експериментів (метрики відправляються в PushGateway в кластері)
-python experiments/train_and_push.py
+cd terraform
 ```
 
-### Крок 4.3: Очікуваний результат
+Ініціалізуйте Terraform (завантажить необхідні провайдери):
 
-```
-Запуск ML експериментів з логуванням в MLflow та PushGateway...
-Експеримент: Iris_Classifier_1
-PushGateway: http://localhost:9091
-
-Запуск 3 x 3 = 9 експериментів...
-
-Експеримент 1/9: lr=0.01, epochs=50
-   Accuracy: 1.0000
-   Loss: 0.3247
-   Метрики відправлені в PushGateway
-   Нова найкраща модель! Accuracy: 1.0000
-
-Експеримент 2/9: lr=0.01, epochs=100
-   Accuracy: 0.9000
-   Loss: 0.3396
-   Метрики відправлені в PushGateway
-
-...
-
-Експерименти завершені!
-Найкраща модель:
-   Run ID: fb001148882048b5b7c391af373ddb59
-   Accuracy: 1.0000
-
-Копіювання найкращої моделі в best_model/...
-Найкраща модель збережена в best_model/
+```bash
+terraform init
 ```
 
-## 📊 5. Налаштування та перегляд метрик у Grafana
+### Перегляд змін
 
-### Крок 5.1: Вхід в Grafana
+Подивіться, які ресурси будуть створені:
 
-1. Відкрийте **http://localhost:3001** (Grafana в Kubernetes через port-forward)
-2. Введіть логін: **admin**
-3. Введіть пароль: **admin123**
-
-### Крок 5.2: Додавання Prometheus як Data Source
-
-1. В лівому меню натисніть **"Connections"** → **"Data sources"**
-2. Натисніть кнопку **"Add data source"**
-3. Виберіть **"Prometheus"**
-4. В полі **"Prometheus server URL"** введіть: `http://localhost:9090`
-   > **Примітка:** Використовуємо localhost, оскільки працюємо через port-forward
-5. Прокрутіть вниз і натисніть **"Save & Test"**
-6. Повинно з'явитися зелене повідомлення **"Data source is working"**
-
-### Крок 5.3: Перегляд метрик через Explore
-
-1. В лівому меню натисніть **"Explore"** (іконка компаса)
-2. Переконайтеся що вибрано **"Prometheus"** як data source
-3. В полі **"Metric"** почніть вводити назви метрик
-
-**📊 Доступні MLflow метрики:**
-
-```promql
-# Точність всіх моделей
-mlflow_accuracy
-
-# Втрати всіх моделей
-mlflow_loss
-
-# Найкраща точність
-max(mlflow_accuracy)
-
-# Середня точність по learning_rate
-avg(mlflow_accuracy) by (learning_rate)
-
-# Точність для конкретного learning_rate
-mlflow_accuracy{learning_rate="0.01"}
-
-# Втрати для конкретної кількості epochs
-mlflow_loss{epochs="50"}
-
-# Порівняння моделей з різними параметрами
-mlflow_accuracy{learning_rate="0.01"} or mlflow_accuracy{learning_rate="0.05"} or mlflow_accuracy{learning_rate="0.1"}
+```bash
+terraform plan
 ```
 
-### Крок 5.4: Структура метрик
+Terraform створить:
+- 2 IAM ролі (для Lambda та Step Functions)
+- 2 Lambda функції з CloudWatch Log Groups
+- 1 Step Function state machine
+- Необхідні IAM політики
 
-Кожна метрика містить наступні лейбли:
-- **run_id** - унікальний ідентифікатор експерименту MLflow
-- **learning_rate** - значення learning rate ("0.01", "0.05", "0.1")
-- **epochs** - кількість епох ("50", "100", "200")
-- **job** - назва job в Prometheus ("mlflow_experiment")
+### Розгортання інфраструктури
 
-### Крок 5.5: Альтернативний доступ
+Застосуйте конфігурацію:
 
-- **Prometheus UI**: http://localhost:9090 (для перевірки таргетів та метрик)
-- **PushGateway**: http://localhost:9091/metrics (для перевірки відправлених метрик)
+```bash
+terraform apply
+```
 
-## 📸 6. Скріншоти результатів
+Підтвердіть створення ресурсів, ввівши `yes`.
 
-### MLflow UI - Експерименти та моделі
-![MLflow Dashboard](images/mlflow.png)
+### Збереження важливих outputs
 
-**На скріншоті видно:**
-- Всі 9 експериментів з експерименту "Iris_Classifier_1"
-- Параметри кожного експерименту (learning_rate, epochs)
-- Метрики для кожного run (accuracy, loss)
-- Збережені моделі як артефакти
-- Найкращий результат: accuracy = 1.0000
+Після успішного apply, збережіть ARN State Machine:
 
-### Grafana - Візуалізація метрик MLflow
-![Grafana Dashboard](images/grafana.png)
+```bash
+terraform output state_machine_arn
+# Вивід: arn:aws:states:us-east-1:123456789012:stateMachine:mlops-training-auto-training-pipeline-dev
+```
 
-**На скріншоті видно:**
-- Grafana підключена до Prometheus як data source
-- Метрики `mlflow_accuracy` та `mlflow_loss` успішно відображаються
-- Дані зібрані з PushGateway через Prometheus
-- Можливість фільтрації по параметрах (learning_rate, epochs)
+## Крок 3: Налаштування GitHub Actions
 
+### Додавання секретів в GitHub
+
+1. Перейдіть у ваш GitHub репозиторій
+2. Settings → Secrets and variables → Actions → New repository secret
+3. Додайте наступні секрети:
+
+| Назва | Значення | Опис |
+|------|----------|------|
+| `AWS_ACCESS_KEY_ID` | Ваш AWS Access Key | Ключ доступу до AWS |
+| `AWS_SECRET_ACCESS_KEY` | Ваш AWS Secret Key | Секретний ключ AWS |
+| `STATE_MACHINE_ARN` | ARN з terraform output | ARN Step Functions (після першого деплою) |
+
+### Структура GitHub Actions Workflow
+
+Workflow складається з п'яти jobs:
+
+1. **build-lambda** - створення ZIP-архівів Lambda функцій
+2. **terraform-plan** - планування змін інфраструктури
+3. **terraform-apply** - застосування змін (тільки для main гілки)
+4. **train-model** - автоматичний запуск Step Functions пайплайну
+5. **manual-trigger** - ручний запуск через workflow_dispatch
+
+## Крок 4: Перевірка роботи
+
+### Ручний запуск Step Function (через AWS CLI)
+
+```bash
+aws stepfunctions start-execution \
+  --state-machine-arn "arn:aws:states:us-east-1:ACCOUNT_ID:stateMachine:mlops-training-auto-training-pipeline-dev" \
+  --name "manual-test-$(date +%s)" \
+  --input '{
+    "source": "manual-test",
+    "commit": "abc123",
+    "branch": "main"
+  }'
+```
+
+### Перегляд виконання через AWS Console
+
+1. Відкрийте [AWS Step Functions Console](https://console.aws.amazon.com/states/home)
+2. Знайдіть state machine: `mlops-training-auto-training-pipeline-dev`
+3. Перейдіть до вкладки "Executions"
+4. Виберіть останнє виконання для перегляду деталей
+
+### Перевірка логів Lambda
+
+```bash
+# Логи валідації
+aws logs tail /aws/lambda/mlops-training-auto-data-validator-dev --follow
+
+# Логи метрик
+aws logs tail /aws/lambda/mlops-training-auto-metrics-logger-dev --follow
+```
+
+## Крок 5: Автоматичний запуск через GitLab
+
+### Trigger через Git Push
+
+При push до гілок `main` або `develop` автоматично запуститься workflow:
+
+```bash
+git add .
+git commit -m "Update training pipeline"
+git push origin main
+```
+
+### Ручний запуск workflow
+
+1. Перейдіть у GitHub репозиторій → Actions
+2. Виберіть "MLOps Training Pipeline"
+3. Натисніть "Run workflow"
+4. Виберіть гілку та environment (dev/staging/prod)
+5. Натисніть "Run workflow"
+
+### Моніторинг виконання
+
+1. Відкрийте GitHub → Actions
+2. Виберіть останній workflow run
+3. Перегляньте логи кожного job'а
+4. Перевірте Job Summary для детальної інформації
+
+## Приклади JSON для Step Functions
+
+### Базовий приклад
+
+```json
+{
+  "source": "gitlab-ci",
+  "commit": "a1b2c3d"
+}
+```
+
+### Приклад з параметрами тренування
+
+```json
+{
+  "source": "manual-trigger",
+  "commit": "latest",
+  "training_config": {
+    "model_type": "xgboost",
+    "epochs": 100,
+    "batch_size": 32,
+    "learning_rate": 0.001
+  }
+}
+```
+
+## Очікувані результати виконання
+
+### Успішне виконання Step Function
+
+```json
+{
+  "validationResult": {
+    "statusCode": 200,
+    "validation_status": "PASSED",
+    "checks_performed": {
+      "schema_valid": true,
+      "data_format_correct": true,
+      "required_fields_present": true,
+      "training_params_valid": true
+    },
+    "timestamp": "2026-03-11T19:45:30.123Z",
+    "source": "gitlab-ci",
+    "commit": "a1b2c3d"
+  },
+  "metricsResult": {
+    "Payload": {
+      "statusCode": 200,
+      "execution_status": "SUCCESS",
+      "pipeline_metadata": {
+        "source": "gitlab-ci",
+        "commit": "a1b2c3d",
+        "validation_status": "PASSED",
+        "execution_timestamp": "2026-03-11T19:45:35.456Z"
+      },
+      "training_metrics": {
+        "model_accuracy": 0.9234,
+        "model_precision": 0.8912,
+        "model_recall": 0.8756,
+        "training_duration_seconds": 245,
+        "training_samples": 35000,
+        "validation_samples": 7500,
+        "model_size_mb": 98.45
+      }
+    }
+  }
+}
+```
+
+
+## Очищення ресурсів
+
+Щоб видалити всю створену інфраструктуру:
+
+```bash
+cd terraform
+terraform destroy
+```
+
+Підтвердіть видалення, ввівши `yes`.
+
+**Увага:** Це видалить всі ресурси, включаючи логи та дані!
